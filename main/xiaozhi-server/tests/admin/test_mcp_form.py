@@ -97,7 +97,10 @@ def test_transport_defaults_follow_the_gateway():
 
 @pytest.mark.parametrize("value,ok", [
     ({}, True), ({"command": "x", "args": ["a"], "env": {"K": "v"}}, True),
-    ({"url": "https://m.example", "headers": {"A": "b"}, "timeout": 5}, True),
+    ({"url": "https://m.example", "headers": {"Authorization": "Bearer b"}, "timeout": 5}, True),
+    # no form field for these, and their saved values have to be typed again on a change
+    ({"url": "https://m.example", "headers": {"A": "b"}}, False), ({"command": "x", "headers": {"H": ""}}, False),
+    ({"url": "https://m.example", "env": {"K": ""}}, False),
     (None, False), ([], False), ("x", False), ({"args": "server.py"}, False), ({"args": [1]}, False),
     ({"env": {"K": 1}}, False), ({"headers": []}, False), ({"url": 5}, False), ({"API_ACCESS_TOKEN": 5}, False),
     # the form shows one argument / one KEY= per line, so these can only be edited as JSON
@@ -217,7 +220,7 @@ def test_an_unfinished_env_is_reported_only_on_a_command_server():
     on_command, on_url = call(["toConfig", {**f, "env": "K=\nhalf"}, saved],
                               ["toConfig", {**f, "env": "K=\nhalf", "kind": "url", "url": "https://m.example/mcp"}, saved])
     assert on_command == {"bad": "env"}
-    assert on_url["config"]["env"] == {"K": ""}
+    assert "env" not in on_url["config"]
 
 
 def test_an_empty_api_access_token_is_kept_as_saved(tmp_path):
@@ -343,7 +346,7 @@ def test_values_typed_for_the_other_type_are_not_stored():
     cmd = {"command": "npx", "env": {"K": "", "L": ""}}
     [f] = call(["fromConfig", cmd])
     [r] = call(["toConfig", {**f, "env": "K=typed\nN=new", "kind": "url", "url": "https://m.example/mcp"}, cmd])
-    assert r["config"]["env"] == {"K": ""}
+    assert "env" not in r["config"]
 
 
 def test_arguments_typed_for_a_command_are_not_stored_with_a_url():
@@ -363,3 +366,24 @@ def test_the_clear_token_switch_is_outside_the_url_fields():
 def test_reordered_header_names_ask_for_the_secrets_again(tmp_path):
     saved = {"url": "https://m.example/mcp", "headers": {"X-Route": "a", "x-route": "b"}}
     assert resave(tmp_path / "mcp.json", saved, {**saved, "headers": {"x-route": "", "X-Route": ""}}) == "x-route, X-Route"
+
+
+def test_empty_lines_at_the_end_of_the_arguments_add_nothing():
+    cases = [("\n", None), ("-y\n@s/x\n\n", ["-y", "@s/x"]), ("-y\n\n@s/x", ["-y", "", "@s/x"])]
+    results = call(*[["toConfig", {**call(["fromConfig", {}])[0], "kind": "command", "command": "npx", "args": a}, {}]
+                     for a, _ in cases])
+    for (_, args), r in zip(cases, results):
+        assert r["config"].get("args") == args
+    # what the form saved opens in the form again
+    assert call(*[["check", r["config"]] for r in results]) == [None] * len(cases)
+
+
+def test_a_server_switched_from_a_command_to_a_url_saves_without_its_environment(tmp_path):
+    saved = {"command": "npx", "env": {"SECRET": "s"}}
+    path = tmp_path / "mcp.json"
+    mcp_settings.save(path, "s", saved)
+    visible = mcp_settings.describe(path)["servers"]["s"]
+    [f] = call(["fromConfig", visible])
+    [r] = call(["toConfig", {**f, "kind": "url", "url": "https://m.example/mcp"}, visible])
+    mcp_settings.save(path, "s", r["config"])
+    assert json.loads(path.read_text())["mcpServers"]["s"] == {"url": "https://m.example/mcp", "transport": "streamable-http"}
