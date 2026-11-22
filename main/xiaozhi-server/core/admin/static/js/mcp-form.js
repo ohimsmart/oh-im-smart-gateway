@@ -11,10 +11,10 @@
   const isAuth = k => k.toLowerCase() === 'authorization';
   const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
   const isStrMap = v => isObj(v) && Object.values(v).every(x => typeof x === 'string');
-  // one item per line, as typed (an argument may need its spaces); a final newline adds nothing
+  // one item per line, as typed (an argument may need its spaces); empty lines at the end add nothing
   const rows = text => {
     const out = String(text || '').replace(/\r/g, '').split('\n');
-    if (out[out.length - 1] === '') out.pop();
+    while (out.length && out[out.length - 1] === '') out.pop();
     return out;
   };
   const copy = v => JSON.parse(JSON.stringify(v));
@@ -32,6 +32,10 @@
     if ('args' in c && !(Array.isArray(c.args) && c.args.every(a => typeof a === 'string' && !/[\n\r]/.test(a))
                          && c.args[c.args.length - 1] !== '')) return 'json';
     for (const k of ['env', 'headers']) if (k in c && !(isStrMap(c[k]) && !Object.keys(c[k]).some(badKey))) return 'json';
+    // the form has no field for these, and a saved value has to be typed again when the server
+    // changes (mcp_settings.validate), so they are edited in the JSON editor from the start
+    if (Object.keys(c.headers || {}).some(k => !isAuth(k))) return 'json';
+    if (!('command' in c) && 'env' in c) return 'json';
     // the form's two transports and the gateway's alias; anything else on a URL server would be rewritten
     if (!('command' in c) && 'transport' in c && !['sse', 'http', 'streamable-http'].includes(c.transport)) return 'json';
     return null;
@@ -110,6 +114,8 @@
     const url = f.url === was.url && b.url ? b.url : String(f.url || '').trim();
     if (!url.trim()) return {bad: 'url'};
     delete out.command;
+    // a URL server has no use for a command's environment, and its saved values could not go along
+    if (was.kind === 'command') delete out.env;
     out.url = url;
     // written when it was saved, when the server is new to URLs, or when it differs from the
     // gateway's default for a missing value (sse); an untouched server without one stays without
