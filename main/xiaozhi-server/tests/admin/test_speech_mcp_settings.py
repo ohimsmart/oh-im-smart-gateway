@@ -80,6 +80,15 @@ def test_mcp_secrets_kept_on_edit_and_other_servers_preserved(tmp_path):
     assert set(mcp_settings.load(path)['mcpServers']) == {'local'}
 
 
+@pytest.mark.parametrize('field', ['env', 'headers'])
+@pytest.mark.parametrize('value', [None, ['private-secret'], 'private-secret'])
+def test_mcp_describe_shows_no_values_from_non_object_secrets(tmp_path, field, value):
+    path = tmp_path / 'mcp.json'
+    path.write_text(json.dumps({'mcpServers': {'s': {'command': 'python', field: value}}}))
+    visible = mcp_settings.describe(path)
+    assert visible['servers']['s'][field] == {} and 'private-secret' not in json.dumps(visible)
+
+
 def test_remote_mcp_drops_empty_command_so_sdk_uses_http(tmp_path):
     path = tmp_path / 'mcp.json'
     mcp_settings.save(path, 'remote', {'command': '', 'url': 'http://localhost:8000/mcp', 'transport': 'http'})

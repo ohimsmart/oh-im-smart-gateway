@@ -29,8 +29,8 @@ def describe(path):
     for name, config in load(path).get('mcpServers', {}).items():
         visible = {k: v for k, v in config.items() if k not in ('env', 'headers', 'API_ACCESS_TOKEN')}
         for field in ('env', 'headers'):
-            if field in config:
-                visible[field] = {k: '' for k in config[field]}
+            if field in config:   # a hand-edited list or string holds no names, only values: show none
+                visible[field] = {k: '' for k in config[field]} if isinstance(config[field], dict) else {}
         if 'API_ACCESS_TOKEN' in config:
             visible['API_ACCESS_TOKEN'] = ''
         servers[name] = visible
