@@ -24,6 +24,10 @@ def device(monkeypatch, tmp_path):
     (zoneinfo / "Asia" / "Calcutta").write_text("TZif2")
     (zoneinfo / "Asia" / "Ca lcutta").write_text("TZif2")     # there, so only the name check refuses it
     (zoneinfo / "leapseconds").write_text("# leap seconds")  # not a zone file
+    (tmp_path / "current").write_text("TZif2")
+    (zoneinfo / "localtime").symlink_to(zoneinfo / "Asia" / "Calcutta")   # the setting, even pointing back in
+    (zoneinfo / "Asia" / "Loop").symlink_to(zoneinfo / "Asia" / "Loop")
+    (zoneinfo / "Out").symlink_to(tmp_path / "current")
     (tmp_path / "passwd").write_text("")
     monkeypatch.setattr(timezone, "DEVICE_UNIT", unit)
     monkeypatch.setattr(timezone, "ZONEINFO", zoneinfo)
@@ -71,7 +75,7 @@ def test_accepts_old_name_that_has_a_zone_file(device):
 
 @pytest.mark.parametrize("zone", ["", None, 5, "Asia/Atlantis", "../passwd", "Asia/../../passwd", "Asia",
                                   "Asia/Tokyo; reboot", "-h", "A" * 256, "Asia/" + "x" * 300,
-                                  "Asia/Calcutta\n", "Asia/Ca lcutta", "leapseconds"])
+                                  "Asia/Calcutta\n", "Asia/Ca lcutta", "leapseconds", "localtime", "posixrules", "Asia/Loop", "Out"])
 def test_rejects_unknown_zone_without_setting(device, zone):
     calls, state = device
     with pytest.raises(UIError):
@@ -136,6 +140,8 @@ async def test_client_version_comes_from_its_health(health):
     b'HTTP/1.0 200 OK\r\n\r\n{"version": "1.0.1"}',                        # no length
     b'HTTP/1.0 200 OK\r\nContent-Length: 30\r\n\r\n{"version": "1.0.1"}',  # cut short
     b'HTTP/1.0 200 OK\r\nContent-Length: 26\r\n\r\n{"version": "1.0.1234567"}',
+    b'HTTP/1.0 200 OK\r\nContent-Length: -1\r\n\r\n{"version": "1.0.1"}}',
+    b'HTTP/1.0 200 OK\r\nContent-Length: 8170\r\n\r\n{"version": "1.0.1"}' + b" " * 8150,   # over 8 KiB in all
 ])
 async def test_only_a_whole_answer_counts(monkeypatch, raw):
     async def reply(reader, writer):

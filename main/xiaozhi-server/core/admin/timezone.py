@@ -63,11 +63,14 @@ def _known(zone: str, listed: str) -> bool:
     if zone in listed.split():
         return True
     try:
-        if not _ZONE_NAME.fullmatch(zone):
+        if not _ZONE_NAME.fullmatch(zone) or zone in ("localtime", "posixrules"):
+            return False   # (those two are the setting itself, or follow it)
+        path = (ZONEINFO / zone).resolve()
+        if not path.is_relative_to(ZONEINFO.resolve()):
             return False
-        with open(ZONEINFO / zone, "rb") as f:   # a zone file, not leapseconds or tzdata.zi beside them
+        with open(path, "rb") as f:   # a zone file, not leapseconds or tzdata.zi beside them
             return f.read(4) == b"TZif"
-    except OSError:
+    except (OSError, RuntimeError):   # (RuntimeError: a symlink loop, before Python 3.13)
         return False
 
 
@@ -79,10 +82,12 @@ def _client_version() -> str | None:
     try:
         with socket.create_connection((host, port), timeout=HEALTH_SECONDS) as s:
             s.sendall(f"GET {path} HTTP/1.0\r\nHost: {host}\r\nConnection: close\r\n\r\n".encode())
-            while not _whole(data):
+            while True:
                 left = deadline - time.monotonic()
                 if len(data) > 8192 or left <= 0:
                     return None   # too long, or too slow
+                if _whole(data):
+                    break
                 s.settimeout(left)
                 chunk = s.recv(8193 - len(data))
                 if not chunk:
@@ -103,6 +108,8 @@ def _length(header_lines):
     for line in header_lines[1:]:
         name, _, value = line.partition(b":")
         if name.strip().lower() == b"content-length":
+            if not value.strip().isdigit():
+                raise ValueError("bad Content-Length")
             return int(value)
     raise ValueError("no Content-Length")
 
