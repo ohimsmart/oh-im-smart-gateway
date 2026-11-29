@@ -789,7 +789,7 @@ window.UI_ZH_HANT = {
   "读取设备时区失败：{error}": "讀取裝置時區失敗：{error}",
   "正在改时区，请稍等": "正在改時區，請稍等",
   "请先在设备屏幕上装好在线更新：语音客户端 {version} 改了时区后闹钟还用旧时区": "請先在裝置螢幕上裝好線上更新：語音客戶端 {version} 改了時區後鬧鐘還用舊時區",
-  "语音客户端没有回应，等它运行起来再试": "語音客戶端沒有回應，等它執行起來再試"
+  "语音客户端没有正常回应，等它运行起来再试": "語音客戶端沒有正常回應，等它執行起來再試"
 };
 window.UI_ZH_HANS = {
   "<button class=\"btn\" id=\"tts-edge\">切回免費 EdgeTTS</button>": "<button class=\"btn\" id=\"tts-edge\">切回免费 EdgeTTS</button>",

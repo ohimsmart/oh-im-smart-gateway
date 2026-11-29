@@ -1,6 +1,8 @@
 """后台一键设定时区：只认 timedatectl 列表里的时区或有时区文件的旧名称，命令以参数列表传入，失败给出手动命令。"""
+import asyncio
 import subprocess
 import threading
+import time
 
 import pytest
 from aiohttp import web
@@ -19,7 +21,9 @@ def device(monkeypatch, tmp_path):
     unit.write_text("")
     zoneinfo = tmp_path / "zoneinfo"
     (zoneinfo / "Asia").mkdir(parents=True)
-    (zoneinfo / "Asia" / "Calcutta").write_text("TZif")
+    (zoneinfo / "Asia" / "Calcutta").write_text("TZif2")
+    (zoneinfo / "Asia" / "Ca lcutta").write_text("TZif2")     # there, so only the name check refuses it
+    (zoneinfo / "leapseconds").write_text("# leap seconds")  # not a zone file
     (tmp_path / "passwd").write_text("")
     monkeypatch.setattr(timezone, "DEVICE_UNIT", unit)
     monkeypatch.setattr(timezone, "ZONEINFO", zoneinfo)
@@ -67,7 +71,7 @@ def test_accepts_old_name_that_has_a_zone_file(device):
 
 @pytest.mark.parametrize("zone", ["", None, 5, "Asia/Atlantis", "../passwd", "Asia/../../passwd", "Asia",
                                   "Asia/Tokyo; reboot", "-h", "A" * 256, "Asia/" + "x" * 300,
-                                  "Asia/Calcutta\n", "Asia/Ca lcutta"])
+                                  "Asia/Calcutta\n", "Asia/Ca lcutta", "leapseconds"])
 def test_rejects_unknown_zone_without_setting(device, zone):
     calls, state = device
     with pytest.raises(UIError):
@@ -76,7 +80,7 @@ def test_rejects_unknown_zone_without_setting(device, zone):
     assert state["zone"] == "Etc/UTC"
 
 
-@pytest.mark.parametrize("version", ["1.0.0", "0.9.9", "1.0", "?", ""])
+@pytest.mark.parametrize("version", ["1.0.0", "0.9.9"])
 def test_an_older_client_is_refused(device, version):
     calls, state = device
     state["client"] = version
@@ -91,7 +95,7 @@ def test_a_silent_client_is_not_called_old(device):
     state["client"] = None
     with pytest.raises(UIError) as e:
         timezone.apply("Asia/Tokyo")
-    assert e.value.key == "语音客户端没有回应，等它运行起来再试" and e.value.status == 503
+    assert e.value.key == "语音客户端没有正常回应，等它运行起来再试" and e.value.status == 503
 
 
 @pytest.mark.parametrize("version", ["1.0.1", "1.0.10", "1.1.0", "2.0.0", "1.10.0"])
@@ -101,35 +105,68 @@ def test_clients_that_follow_pass(device, version):
     assert timezone.apply("Asia/Tokyo") == {"timezone": "Asia/Tokyo"}
 
 
-def test_client_version_comes_from_its_health(monkeypatch):
-    class Conn:
-        body = b'{"version": "1.0.1", "mic": true}'
-        status = 200
+@pytest.fixture
+async def health(monkeypatch):
+    """A real HTTP server where the client's health would be."""
+    reply = {"status": 200, "body": b'{"version": "1.0.1", "mic": true}'}
 
-        def __init__(self, host, port, timeout):
-            assert (host, port) == ("127.0.0.1", 8090)
+    async def answer(request):
+        return web.Response(status=reply["status"], body=reply["body"], content_type="application/json")
+    app = web.Application()
+    app.router.add_get("/api/health", answer)
+    async with TestServer(app, host="127.0.0.1") as server:
+        monkeypatch.setattr(timezone, "CLIENT_HEALTH", ("127.0.0.1", server.port, "/api/health"))
+        yield reply
 
-        def request(self, method, path):
-            if Conn.body is None:
-                raise ConnectionRefusedError
-            assert (method, path) == ("GET", "/api/health")
 
-        def getresponse(self):
-            if Conn.body == b"cut":
-                raise timezone.http.client.IncompleteRead(b"")
-            return type("R", (), {"read": lambda s, n: Conn.body[:n], "status": Conn.status})()
+async def test_client_version_comes_from_its_health(health):
+    version = lambda: asyncio.to_thread(timezone._client_version)
+    assert await version() == "1.0.1"
+    health["status"] = 500
+    assert await version() is None                     # an error page says nothing
+    health["status"] = 200
+    for body in (b"[1]", b"not json", b'{"version": "?"}', b'{"version": ""}', b'{"version": "1.0"}',
+                 b'{"version": "1.0.1"' + b" " * 9000 + b"}", b'{"version": "1.0.1"}' + b" " * 9000):
+        health["body"] = body
+        assert await version() is None, body
 
-        def close(self):
-            pass
-    monkeypatch.setattr(timezone.http.client, "HTTPConnection", Conn)
-    assert timezone._client_version() == "1.0.1"
-    Conn.status = 500
-    assert timezone._client_version() is None           # an error page says nothing
-    Conn.status = 200
-    for body in (b"[1]", b"not json", b"cut", None, b'{"version": "1.0.1"' + b" " * 5000 + b"}",
-                 b'{"version": "1.0.1"}' + b" " * 5000 + b"garbage"):   # (None: the connection is refused)
-        Conn.body = body
-        assert timezone._client_version() is None
+
+@pytest.mark.parametrize("raw", [
+    b'HTTP/1.0 200 OK\r\nContent-Length: 0\r\n\r\n{"version": "1.0.1"}',   # past its length
+    b'HTTP/1.0 200 OK\r\n\r\n{"version": "1.0.1"}',                        # no length
+    b'HTTP/1.0 200 OK\r\nContent-Length: 30\r\n\r\n{"version": "1.0.1"}',  # cut short
+    b'HTTP/1.0 200 OK\r\nContent-Length: 26\r\n\r\n{"version": "1.0.1234567"}',
+])
+async def test_only_a_whole_answer_counts(monkeypatch, raw):
+    async def reply(reader, writer):
+        await reader.readuntil(b"\r\n\r\n")
+        writer.write(raw)
+        await writer.drain()
+        writer.close()
+    server = await asyncio.start_server(reply, "127.0.0.1", 0)
+    monkeypatch.setattr(timezone, "HEALTH_SECONDS", 0.5)
+    monkeypatch.setattr(timezone, "CLIENT_HEALTH", ("127.0.0.1", server.sockets[0].getsockname()[1], "/api/health"))
+    assert await asyncio.to_thread(timezone._client_version) is None
+    server.close()
+    await server.wait_closed()
+
+
+async def test_a_slow_or_absent_client_is_no_answer(monkeypatch):
+    async def trickle(reader, writer):
+        for _ in range(100):
+            writer.write(b"H")
+            await writer.drain()
+            await asyncio.sleep(0.1)
+    server = await asyncio.start_server(trickle, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    monkeypatch.setattr(timezone, "HEALTH_SECONDS", 0.5)
+    monkeypatch.setattr(timezone, "CLIENT_HEALTH", ("127.0.0.1", port, "/api/health"))
+    start = time.monotonic()
+    assert await asyncio.to_thread(timezone._client_version) is None
+    assert time.monotonic() - start < 2                  # the deadline, not the per-read timeout
+    server.close()
+    await server.wait_closed()
+    assert await asyncio.to_thread(timezone._client_version) is None   # nothing listening
 
 
 def test_denied_names_the_manual_command(device):

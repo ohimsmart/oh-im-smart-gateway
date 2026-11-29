@@ -5,10 +5,10 @@
 才读到新时区：网关在这里调用，语音客户端 1.0.1 起自己调用（更旧的客户端不让改）；展示屏的时钟（WebKit）
 自己会跟着变。
 """
-import http.client
 import json
 import re
 import shutil
+import socket
 import subprocess
 import threading
 import time
@@ -20,6 +20,7 @@ from core.admin.i18n_msg import UIError
 DEVICE_UNIT = Path("/etc/systemd/system/thinksmart-client.service")
 ZONEINFO = Path("/usr/share/zoneinfo")
 CLIENT_HEALTH = ("127.0.0.1", 8090, "/api/health")   # the running voice client says its version
+HEALTH_SECONDS = 3   # all of it: a client that answers slowly is no answer
 CLIENT_FOLLOWS = (1, 0, 1)   # the voice client that re-reads the zone (alarms) by itself
 # list-timezones leaves out the old names browsers still report (Asia/Calcutta); timedated takes any zone
 # file, so those count too. No dots: a name can't climb out of ZONEINFO
@@ -62,29 +63,65 @@ def _known(zone: str, listed: str) -> bool:
     if zone in listed.split():
         return True
     try:
-        return bool(_ZONE_NAME.fullmatch(zone)) and (ZONEINFO / zone).is_file()
+        if not _ZONE_NAME.fullmatch(zone):
+            return False
+        with open(ZONEINFO / zone, "rb") as f:   # a zone file, not leapseconds or tzdata.zi beside them
+            return f.read(4) == b"TZif"
     except OSError:
         return False
 
 
 def _client_version() -> str | None:
-    """The running client's version; None when it doesn't answer (then nothing says it follows)."""
+    """The running client's version (x.y.z); None when it doesn't say one (then nothing says it follows).
+    A plain HTTP/1.0 GET, so the whole exchange has one deadline and a size limit."""
     host, port, path = CLIENT_HEALTH
-    conn = http.client.HTTPConnection(host, port, timeout=3)
+    deadline, data = time.monotonic() + HEALTH_SECONDS, b""
     try:
-        conn.request("GET", path)
-        r = conn.getresponse()
-        body = r.read(4097)   # the health answer is tiny: a longer one isn't it
-        version = json.loads(body).get("version") if r.status == 200 and len(body) <= 4096 else None
-    except (OSError, ValueError, AttributeError, http.client.HTTPException):
+        with socket.create_connection((host, port), timeout=HEALTH_SECONDS) as s:
+            s.sendall(f"GET {path} HTTP/1.0\r\nHost: {host}\r\nConnection: close\r\n\r\n".encode())
+            while not _whole(data):
+                left = deadline - time.monotonic()
+                if len(data) > 8192 or left <= 0:
+                    return None   # too long, or too slow
+                s.settimeout(left)
+                chunk = s.recv(8193 - len(data))
+                if not chunk:
+                    return None   # closed before the body it announced
+                data += chunk
+        head, _, body = data.partition(b"\r\n\r\n")
+        lines = head.split(b"\r\n")
+        if lines[0].split(b" ")[1:2] != [b"200"]:
+            return None
+        version = json.loads(body[:_length(lines)]).get("version")
+    except (OSError, ValueError, AttributeError):
         return None
-    finally:
-        conn.close()
-    return version if isinstance(version, str) else None
+    return version if isinstance(version, str) and re.fullmatch(r"\d{1,6}\.\d{1,6}\.\d{1,6}", version) else None
+
+
+def _length(header_lines):
+    """The Content-Length the answer gives (the client's always does); ValueError without one."""
+    for line in header_lines[1:]:
+        name, _, value = line.partition(b":")
+        if name.strip().lower() == b"content-length":
+            return int(value)
+    raise ValueError("no Content-Length")
+
+
+def _whole(data):
+    """Whether `data` holds the headers and the whole body they announce."""
+    head, sep, body = data.partition(b"\r\n\r\n")
+    try:
+        return bool(sep) and len(body) >= _length(head.split(b"\r\n"))
+    except ValueError:
+        return False   # (no length yet: wait; never one: the deadline)
 
 
 def apply(zone) -> dict:
     """设好时区；时区不在 timedatectl 的列表里、也没有对应的时区文件就不动。"""
+    if not available():
+        raise TimezoneError("这台电脑不是 ThinkSmart View，不能在这里改时区", status=409)
+    if not isinstance(zone, str) or not zone:
+        raise UIError("请提供时区")
     if not _LOCK.acquire(blocking=False):
         raise TimezoneError("正在改时区，请稍等", status=409)
     try:
@@ -94,14 +131,10 @@ def apply(zone) -> dict:
 
 
 def _apply(zone) -> dict:
-    if not available():
-        raise TimezoneError("这台电脑不是 ThinkSmart View，不能在这里改时区", status=409)
-    if not isinstance(zone, str) or not zone:
-        raise UIError("请提供时区")
-    version = _client_version()
+    version = _client_version()   # (at most HEALTH_SECONDS under the lock)
     if version is None:
-        raise TimezoneError("语音客户端没有回应，等它运行起来再试", status=503)
-    if not re.fullmatch(r"\d+\.\d+\.\d+", version) or tuple(map(int, version.split("."))) < CLIENT_FOLLOWS:
+        raise TimezoneError("语音客户端没有正常回应，等它运行起来再试", status=503)
+    if tuple(map(int, version.split("."))) < CLIENT_FOLLOWS:
         raise TimezoneError("请先在设备屏幕上装好在线更新：语音客户端 {version} 改了时区后闹钟还用旧时区",
                             status=409, version=version)
     zones = _run("timedatectl", "list-timezones")
