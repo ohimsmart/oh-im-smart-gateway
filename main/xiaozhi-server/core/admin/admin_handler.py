@@ -553,10 +553,13 @@ class AdminHandler:
 
     async def handle_timezone(self, request: web.Request):
         self._require_login(request)
-        return self._json({"ok": True, **await self._blocking(timezone.describe)})
+        try:
+            return self._json({"ok": True, **await self._blocking(timezone.describe)})
+        except UIError as e:
+            return self._error(e, 500)
 
     async def handle_timezone_set(self, request: web.Request):
-        """把设备时区改成页面传来的（浏览器的）时区，再重启语音客户端和展示屏。"""
+        """把设备时区改成页面传来的（浏览器的）时区。"""
         self._require_login(request)
         body = await self._read_json(request)
         try:
@@ -564,8 +567,6 @@ class AdminHandler:
         except UIError as e:
             return self._error(e, 400)
         self.logger.bind(tag=TAG).info(f"管理后台把时区改为 {result['timezone']}（来源 {request.remote}）")
-        if result["restart_error"]:
-            self.logger.bind(tag=TAG).warning(f"改时区后重启服务失败：{result['restart_error']}")
         return self._json({"ok": True, **result})
 
     # ---------- 大模型 ----------

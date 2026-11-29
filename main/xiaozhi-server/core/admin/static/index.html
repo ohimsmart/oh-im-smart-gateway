@@ -574,12 +574,11 @@ function renderTimezone(box, zone) {
   box.innerHTML = `<div class="kv"><div class="k">${UII18n.t("设备时区")}</div><code>${esc(zone || "?")}</code><span></span>
       <div class="k">${UII18n.t("这台电脑的时区")}</div><code>${esc(mine || "?")}</code>
       <button class="btn sm" id="tz-use" ${!mine || mine === zone ? "disabled" : ""}>${UII18n.t("设为设备时区")}</button></div>
-    <p class="muted small" style="margin:12px 0 0">${UII18n.t("改了之后，设备的语音客户端和屏幕会重新启动一下，闹钟和时钟才会用新时区。")}</p>`;
+    <p class="muted small" style="margin:12px 0 0">${UII18n.t("改了之后，设备的闹钟和屏幕上的时钟都会用新时区。")}</p>`;
   box.querySelector("#tz-use").onclick = (e) => busy(e.target, async () => {
     try {
       const r = await api("timezone", { timezone: mine });
-      if (!r.restart_error) toast(UII18n.msg({ msg_key: "设备时区已改为 {zone}", msg_params: { zone: r.timezone } }));
-      else toast(UII18n.msg({ msg_key: "设备时区已改为 {zone}，但重启语音客户端和屏幕失败（{error}），重启设备后才完全生效", msg_params: { zone: r.timezone, error: r.restart_error } }), true);
+      toast(UII18n.msg({ msg_key: "设备时区已改为 {zone}", msg_params: { zone: r.timezone } }));
       const card = box.isConnected ? box : $("tz");   // 改的时候刷新了状态页：画到新的卡片上
       if (card) { $("tz-section").hidden = false; renderTimezone(card, r.timezone); }
     } catch (err) { toast(err.message, true); }

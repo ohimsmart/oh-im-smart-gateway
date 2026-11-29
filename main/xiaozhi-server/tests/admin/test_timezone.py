@@ -1,4 +1,4 @@
-"""后台一键设定时区：只认 timedatectl 列表里的时区，命令以参数列表传入，失败给出手动命令。"""
+"""后台一键设定时区：只认 timedatectl 列表里的时区或有时区文件的旧名称，命令以参数列表传入，失败给出手动命令。"""
 import subprocess
 import threading
 
@@ -17,34 +17,29 @@ ZONES = "Africa/Abidjan\nAsia/Hong_Kong\nAsia/Tokyo\nEtc/UTC\n"
 def device(monkeypatch, tmp_path):
     unit = tmp_path / "thinksmart-client.service"
     unit.write_text("")
-    monkeypatch.setattr(timezone, "DEVICE_UNIT", unit)
-    monkeypatch.setattr(timezone.shutil, "which", lambda name: "/usr/bin/" + name)
-    monkeypatch.setattr(timezone.time, "tzset", lambda: calls.append(["tzset"]))
-    calls, state = [], {"zone": "Etc/UTC", "set_rc": 0, "restart_rc": 0, "stopped": set()}
     zoneinfo = tmp_path / "zoneinfo"
     (zoneinfo / "Asia").mkdir(parents=True)
     (zoneinfo / "Asia" / "Calcutta").write_text("TZif")
     (tmp_path / "passwd").write_text("")
+    monkeypatch.setattr(timezone, "DEVICE_UNIT", unit)
     monkeypatch.setattr(timezone, "ZONEINFO", zoneinfo)
+    monkeypatch.setattr(timezone, "_client_version", lambda: state["client"])
+    monkeypatch.setattr(timezone.shutil, "which", lambda name: "/usr/bin/" + name)
+    calls, state = [], {"zone": "Etc/UTC", "set_rc": 0, "show_rc": 0, "client": "1.0.1"}
+    monkeypatch.setattr(timezone.time, "tzset", lambda: calls.append(["tzset"]))
 
     def run(*args, timeout=15):
         args = list(args)
         calls.append(args)
         rc, out, err = 0, "", ""
         if args[:2] == ["timedatectl", "show"]:
-            out = state["zone"] + "\n"
+            rc, out = state["show_rc"], "" if state["show_rc"] else state["zone"] + "\n"
         elif args[:2] == ["timedatectl", "list-timezones"]:
             out = ZONES
         elif args[:3] == ["timedatectl", "--no-ask-password", "set-timezone"]:
-            rc, err = state["set_rc"], "Access denied" if state["set_rc"] else ""
+            rc, err = state["set_rc"], "Interactive authentication required." if state["set_rc"] else ""
             if not rc:
                 state["zone"] = args[3]
-        elif args[:2] == ["systemctl", "is-active"]:
-            rc = state.get("is_active_rc") or (3 if args[3] in state["stopped"] else 0)
-        elif args[0] == "systemctl":
-            failing = state.get("failing", set(timezone.RESTART_UNITS))
-            rc = state["restart_rc"] if args[-1] in failing else 0
-            err = state.get("restart_err", "Unit not found") if rc else ""
         return subprocess.CompletedProcess(args, rc, out, err)
 
     monkeypatch.setattr(timezone, "_run", run)
@@ -58,17 +53,21 @@ def test_not_a_device(monkeypatch, tmp_path):
         timezone.apply("Asia/Tokyo")
 
 
-def test_sets_zone_restarts_and_rereads(device):
+def test_sets_zone_and_rereads_it(device):
     calls, state = device
     assert timezone.describe() == {"available": True, "timezone": "Etc/UTC"}
-    assert timezone.apply("Asia/Tokyo") == {"timezone": "Asia/Tokyo", "restarted": True, "restarted_units": list(timezone.RESTART_UNITS), "restart_error": ""}
+    assert timezone.apply("Asia/Tokyo") == {"timezone": "Asia/Tokyo"}
     assert ["timedatectl", "--no-ask-password", "set-timezone", "Asia/Tokyo"] in calls
-    assert ["tzset"] in calls
-    assert ["systemctl", "--no-ask-password", "try-restart", "thinksmart-client.service"] in calls
-    assert ["systemctl", "--no-ask-password", "try-restart", "thinksmart-kiosk.service"] in calls
+    assert calls[-1] == ["tzset"]
 
 
-@pytest.mark.parametrize("zone", ["", None, 5, "Asia/Atlantis", "../passwd", "Asia/../../passwd", "Asia", "Asia/Tokyo; reboot", "-h", "A" * 256, "Asia/" + "x" * 300, "Asia/Calcutta\n", "Asia/Ca lcutta"])
+def test_accepts_old_name_that_has_a_zone_file(device):
+    assert timezone.apply("Asia/Calcutta") == {"timezone": "Asia/Calcutta"}
+
+
+@pytest.mark.parametrize("zone", ["", None, 5, "Asia/Atlantis", "../passwd", "Asia/../../passwd", "Asia",
+                                  "Asia/Tokyo; reboot", "-h", "A" * 256, "Asia/" + "x" * 300,
+                                  "Asia/Calcutta\n", "Asia/Ca lcutta"])
 def test_rejects_unknown_zone_without_setting(device, zone):
     calls, state = device
     with pytest.raises(UIError):
@@ -77,17 +76,46 @@ def test_rejects_unknown_zone_without_setting(device, zone):
     assert state["zone"] == "Etc/UTC"
 
 
-def test_accepts_old_name_that_has_a_zone_file(device):
+@pytest.mark.parametrize("version", ["1.0.0", "0.9.9", "1.0", "?", ""])
+def test_an_older_or_silent_client_is_refused(device, version):
     calls, state = device
-    assert timezone.apply("Asia/Calcutta")["timezone"] == "Asia/Calcutta"
+    state["client"] = version
+    with pytest.raises(UIError) as e:
+        timezone.apply("Asia/Tokyo")
+    assert e.value.key.startswith("请先在设备屏幕上装好在线更新") and state["zone"] == "Etc/UTC"
 
 
-def test_timeout_is_a_failure_not_a_crash(monkeypatch):
-    def slow(*a, **k):
-        raise subprocess.TimeoutExpired(a[0], 15)
-    monkeypatch.setattr(timezone.subprocess, "run", slow)
-    r = timezone._run("timedatectl", "show")
-    assert r.returncode == 124 and "timed out" in r.stderr
+@pytest.mark.parametrize("version", ["1.0.1", "1.0.10", "1.1.0", "2.0.0", "1.10.0"])
+def test_clients_that_follow_pass(device, version):
+    calls, state = device
+    state["client"] = version
+    assert timezone.apply("Asia/Tokyo") == {"timezone": "Asia/Tokyo"}
+
+
+def test_client_version_comes_from_its_health(monkeypatch):
+    class Conn:
+        body = b'{"version": "1.0.1", "mic": true}'
+
+        def __init__(self, host, port, timeout):
+            assert (host, port) == ("127.0.0.1", 8090)
+
+        def request(self, method, path):
+            if Conn.body is None:
+                raise ConnectionRefusedError
+            assert (method, path) == ("GET", "/api/health")
+
+        def getresponse(self):
+            if Conn.body == b"cut":
+                raise timezone.http.client.IncompleteRead(b"")
+            return type("R", (), {"read": lambda s: Conn.body})()
+
+        def close(self):
+            pass
+    monkeypatch.setattr(timezone.http.client, "HTTPConnection", Conn)
+    assert timezone._client_version() == "1.0.1"
+    for body in (b"[1]", b"not json", b"cut", None):
+        Conn.body = body
+        assert timezone._client_version() == "?"
 
 
 def test_denied_names_the_manual_command(device):
@@ -95,8 +123,16 @@ def test_denied_names_the_manual_command(device):
     state["set_rc"] = 1
     with pytest.raises(UIError) as e:
         timezone.apply("Asia/Tokyo")
-    assert "sudo timedatectl set-timezone Asia/Tokyo" in str(e.value)
-    assert not any(c[0] == "systemctl" for c in calls)
+    assert "required。" in str(e.value) and "sudo timedatectl set-timezone Asia/Tokyo" in str(e.value)
+    assert ["tzset"] not in calls
+
+
+def test_unreadable_zone_is_an_error(device):
+    calls, state = device
+    state["show_rc"] = 1
+    with pytest.raises(UIError) as e:
+        timezone.describe()
+    assert str(e.value).endswith("timedatectl exit 1, no zone")
 
 
 def test_second_change_while_one_runs_is_refused(device):
@@ -113,39 +149,15 @@ def test_second_change_while_one_runs_is_refused(device):
     t.join(5)   # (a blocking acquire would hang here, not the whole suite)
     timezone._LOCK.release()
     assert not t.is_alive() and len(errors) == 1
-    assert timezone.apply("Asia/Tokyo")["timezone"] == "Asia/Tokyo"
+    assert timezone.apply("Asia/Tokyo") == {"timezone": "Asia/Tokyo"}
 
 
-def test_stopped_units_are_left_alone(device):
-    calls, state = device
-    state["stopped"] = {"thinksmart-kiosk.service"}
-    assert timezone.apply("Asia/Tokyo")["restarted_units"] == ["thinksmart-client.service"]
-    assert ["systemctl", "--no-ask-password", "try-restart", "thinksmart-client.service"] in calls
-    state["stopped"] = set(timezone.RESTART_UNITS)
-    calls.clear()
-    r = timezone.apply("Asia/Hong_Kong")
-    assert r["restarted_units"] == [] and r["restart_error"] == ""
-    assert not any("try-restart" in c for c in calls)
-
-
-def test_systemctl_failures_are_errors(device):
-    calls, state = device
-    state["is_active_rc"] = 1
-    r = timezone.apply("Asia/Tokyo")
-    assert r["restarted_units"] == [] and "is-active" in r["restart_error"]
-    state["is_active_rc"], state["restart_rc"], state["restart_err"] = 0, 1, "  "
-    r = timezone.apply("Asia/Hong_Kong")
-    assert r["restarted_units"] == [] and r["restart_error"] == "systemctl try-restart thinksmart-client.service: exit 1; systemctl try-restart thinksmart-kiosk.service: exit 1"
-
-
-def test_restart_failure_is_reported(device):
-    calls, state = device
-    state["restart_rc"] = 1
-    r = timezone.apply("Asia/Hong_Kong")
-    assert r["timezone"] == "Asia/Hong_Kong" and r["restarted_units"] == [] and r["restart_error"] == "Unit not found; Unit not found"
-    state["failing"] = {"thinksmart-kiosk.service"}
-    r = timezone.apply("Asia/Tokyo")
-    assert r["restarted_units"] == ["thinksmart-client.service"] and r["restart_error"] == "Unit not found"
+def test_timeout_is_a_failure_not_a_crash(monkeypatch):
+    def slow(*a, **k):
+        raise subprocess.TimeoutExpired(a[0], 15)
+    monkeypatch.setattr(timezone.subprocess, "run", slow)
+    r = timezone._run("timedatectl", "show")
+    assert r.returncode == 124 and "timed out" in r.stderr
 
 
 @pytest.fixture
@@ -164,6 +176,7 @@ async def client(cfg_path):
 
 
 async def test_api_requires_login_and_validates(client, device):
+    calls, state = device
     assert (await client.get("/admin/api/timezone")).status == 401
     assert (await client.post("/admin/api/timezone", json={"timezone": "Asia/Tokyo"})).status == 401
     assert (await client.post("/admin/api/setup", json={"password": "pass-1234"})).status == 200
@@ -171,4 +184,7 @@ async def test_api_requires_login_and_validates(client, device):
     r = await client.post("/admin/api/timezone", json={"timezone": "Asia/Atlantis"})
     assert r.status == 400 and (await r.json())["msg_key"] == "设备不认识这个时区：{zone}"
     r = await client.post("/admin/api/timezone", json={"timezone": "Asia/Tokyo"})
-    assert (await r.json()) == {"ok": True, "timezone": "Asia/Tokyo", "restarted": True, "restarted_units": list(timezone.RESTART_UNITS), "restart_error": ""}
+    assert (await r.json()) == {"ok": True, "timezone": "Asia/Tokyo"}
+    state["show_rc"] = 1
+    r = await client.get("/admin/api/timezone")
+    assert r.status == 500 and (await r.json())["msg_key"] == "读取设备时区失败：{error}"

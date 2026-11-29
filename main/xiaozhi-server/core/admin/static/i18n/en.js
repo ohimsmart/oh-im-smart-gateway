@@ -965,13 +965,15 @@ window.UI_EN = {
   "设备时区": "Device time zone",
   "这台电脑的时区": "This computer's time zone",
   "设为设备时区": "Use on the device",
-  "改了之后，设备的语音客户端和屏幕会重新启动一下，闹钟和时钟才会用新时区。": "After the change the device restarts its voice client and screen once, so alarms and the clock use the new time zone.",
+  "改了之后，设备的闹钟和屏幕上的时钟都会用新时区。": "After the change, the device's alarms and the clock on its screen use the new time zone.",
   "设备时区已改为 {zone}": "Device time zone set to {zone}",
-  "设备时区已改为 {zone}，但重启语音客户端和屏幕失败（{error}），重启设备后才完全生效": "Device time zone set to {zone}, but restarting the voice client and screen failed ({error}). Restart the device for it to take full effect",
   "这台电脑不是 ThinkSmart View，不能在这里改时区": "This computer isn't a ThinkSmart View, so its time zone can't be changed here",
   "请提供时区": "Give a time zone",
   "读取时区列表失败：{error}": "Couldn't read the list of time zones: {error}",
   "设备不认识这个时区：{zone}": "The device doesn't know this time zone: {zone}",
   "改时区失败：{error}。也可以在设备上运行 sudo timedatectl set-timezone {zone}": "Couldn't set the time zone: {error}. You can also run sudo timedatectl set-timezone {zone} on the device",
-  "正在改时区，请稍等": "The time zone is being changed, please wait"
+  "正在改时区，请稍等": "The time zone is being changed, please wait",
+  "读取设备时区失败：{error}": "Couldn't read the device's time zone: {error}",
+  "正在改时区，请稍等": "The time zone is being changed, please wait",
+  "请先在设备屏幕上装好在线更新：语音客户端 {version} 改了时区后闹钟还用旧时区": "Install the online update on the device screen first: with voice client {version}, alarms keep the old time zone after a change"
 };
