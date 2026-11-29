@@ -24,7 +24,7 @@ from pathlib import Path
 from aiohttp import web
 
 from config.logger import setup_logging
-from core.admin import auth, catalog, config_store, connections, pages, pipeline, plugin_settings, updater, speech_settings, speech_probe, mcp_settings
+from core.admin import auth, catalog, config_store, connections, pages, pipeline, plugin_settings, updater, speech_settings, speech_probe, mcp_settings, timezone
 from core.admin.grokbot import GrokBotAdmin
 from core.admin.i18n_msg import KeyedError, UIError, label, msg, render
 from core.admin.status import _claude_version, collect_status
@@ -105,6 +105,8 @@ class AdminHandler:
                 web.get("/admin/api/update", self.handle_update),
                 web.post("/admin/api/update/check", self.handle_update_check),
                 web.post("/admin/api/update/start", self.handle_update_start),
+                web.get("/admin/api/timezone", self.handle_timezone),
+                web.post("/admin/api/timezone", self.handle_timezone_set),
                 web.get("/admin/api/devices", self.handle_devices),
                 web.get("/admin/api/memory", self.handle_memory),
                 web.post("/admin/api/memory/save", self.handle_memory_save),
@@ -546,6 +548,25 @@ class AdminHandler:
             return self._error(msg("启动更新失败：{error}", error=str(e)), 500)
         self.logger.bind(tag=TAG).info(f"管理后台开始更新网关（来源 {request.remote}）")
         return self._json({"ok": True, "update": status})
+
+    # ---------- 时区 ----------
+
+    async def handle_timezone(self, request: web.Request):
+        self._require_login(request)
+        return self._json({"ok": True, **await self._blocking(timezone.describe)})
+
+    async def handle_timezone_set(self, request: web.Request):
+        """把设备时区改成页面传来的（浏览器的）时区，再重启语音客户端和展示屏。"""
+        self._require_login(request)
+        body = await self._read_json(request)
+        try:
+            result = await self._blocking(timezone.apply, body.get("timezone"))
+        except UIError as e:
+            return self._error(e, 400)
+        self.logger.bind(tag=TAG).info(f"管理后台把时区改为 {result['timezone']}（来源 {request.remote}）")
+        if result["restart_error"]:
+            self.logger.bind(tag=TAG).warning(f"改时区后重启服务失败：{result['restart_error']}")
+        return self._json({"ok": True, **result})
 
     # ---------- 大模型 ----------
 

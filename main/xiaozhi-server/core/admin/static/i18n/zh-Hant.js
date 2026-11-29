@@ -773,7 +773,19 @@ window.UI_ZH_HANT = {
   "；{d}没开口就提示一次进度": "；{d}沒開口就提示一次進度",
   "在<a href=\"https://console.volcengine.com/speech/service/10038\" target=\"_blank\" rel=\"noopener\">火山引擎控制台</a>开通“豆包流式语音识别模型 2.0”后，把密钥填在这里。": "在<a href=\"https://console.volcengine.com/speech/service/10038\" target=\"_blank\" rel=\"noopener\">火山引擎控制檯</a>開通“豆包流式語音識別模型 2.0”後，把金鑰填在這裡。",
   "模型没有配置好": "模型沒有配置好",
-  "已有同名的 MCP 服务器，请换一个名称，或从列表选它来修改": "已有同名的 MCP 伺服器，請換一個名稱，或從清單選它來修改"
+  "已有同名的 MCP 服务器，请换一个名称，或从列表选它来修改": "已有同名的 MCP 伺服器，請換一個名稱，或從清單選它來修改",
+  "时区": "時區",
+  "设备时区": "裝置時區",
+  "这台电脑的时区": "這台電腦的時區",
+  "设为设备时区": "設為裝置時區",
+  "改了之后，设备的语音客户端和屏幕会重新启动一下，闹钟和时钟才会用新时区。": "改了之後，裝置的語音客戶端和螢幕會重新啟動一下，鬧鐘和時鐘才會用新時區。",
+  "设备时区已改为 {zone}": "裝置時區已改為 {zone}",
+  "设备时区已改为 {zone}，但重启语音客户端和屏幕失败（{error}），重启设备后才完全生效": "裝置時區已改為 {zone}，但重新啟動語音客戶端和螢幕失敗（{error}），重新啟動裝置後才完全生效",
+  "这台电脑不是 ThinkSmart View，不能在这里改时区": "這台電腦不是 ThinkSmart View，不能在這裡改時區",
+  "请提供时区": "請提供時區",
+  "读取时区列表失败：{error}": "讀取時區列表失敗：{error}",
+  "设备不认识这个时区：{zone}": "裝置不認識這個時區：{zone}",
+  "改时区失败：{error}。也可以在设备上运行 sudo timedatectl set-timezone {zone}": "改時區失敗：{error}。也可以在裝置上執行 sudo timedatectl set-timezone {zone}"
 };
 window.UI_ZH_HANS = {
   "<button class=\"btn\" id=\"tts-edge\">切回免費 EdgeTTS</button>": "<button class=\"btn\" id=\"tts-edge\">切回免费 EdgeTTS</button>",
