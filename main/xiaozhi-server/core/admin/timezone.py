@@ -60,8 +60,12 @@ def _known(zone: str, listed: str) -> bool:
 
 def apply(zone) -> dict:
     """设好时区、重启用到它的服务；时区不在 timedatectl 的列表里就不动。"""
-    with _LOCK:
+    if not _LOCK.acquire(blocking=False):   # a second click while the services restart
+        raise UIError("正在改时区，请稍等")
+    try:
         return _apply(zone)
+    finally:
+        _LOCK.release()
 
 
 def _apply(zone) -> dict:
@@ -80,6 +84,24 @@ def _apply(zone) -> dict:
                       error=r.stderr.strip().rstrip("."), zone=zone)
     time.tzset()
     # waits for the units to come up: a unit that fails to start is reported, not a success
-    restart = _run("systemctl", _NO_ASK, "restart", *RESTART_UNITS, timeout=120)
-    return {"timezone": zone, "restarted": restart.returncode == 0,
-            "restart_error": "" if restart.returncode == 0 else restart.stderr.strip()}
+    running, error = _restart_running()
+    return {"timezone": zone, "restarted": not error, "restarted_units": running, "restart_error": error}
+
+
+def _restart_running():
+    """Restart the units that run (one someone stopped stays stopped): (restarted, error text or "")."""
+    running, errors = [], []
+    for unit in RESTART_UNITS:
+        rc = _run("systemctl", "is-active", "--quiet", unit).returncode
+        if rc == 0:
+            running.append(unit)
+        elif rc not in (3, 4):   # 3 inactive, 4 no such unit; anything else: systemctl itself failed
+            errors.append(f"systemctl is-active {unit}: exit {rc}")
+    restarted = []
+    for unit in running:   # one by one: each reports its own result. try-restart: one that stops meanwhile stays stopped
+        r = _run("systemctl", _NO_ASK, "try-restart", unit, timeout=120)
+        if r.returncode == 0:
+            restarted.append(unit)
+        else:
+            errors.append(r.stderr.strip() or f"systemctl try-restart {unit}: exit {r.returncode}")
+    return restarted, "; ".join(errors)

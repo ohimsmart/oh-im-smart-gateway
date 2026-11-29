@@ -517,7 +517,7 @@ function duration(sec) {
 }
 
 async function renderStatus(root) {
-  const [s, dev, tts, tz] = await Promise.all([api("status"), api("devices"), api("tts"), api("timezone")]);
+  const [s, dev, tts] = await Promise.all([api("status"), api("devices"), api("tts")]);
   setOnline(dev.devices);
   const voice = tts.voices.find((v) => v.value === tts.voice);
   const tiles = Object.entries(s.modules).map(([k, m]) => {
@@ -542,14 +542,20 @@ async function renderStatus(root) {
       <div class="kv">${addr.map(([k, v]) => `<div class="k">${k}</div><code>${esc(v)}</code>
         <button class="btn sm copy" data-copy="${esc(v)}">${UII18n.t("复制")}</button>`).join("")}</div>
     </div>
-    ${tz.available ? `<div class="section-title">${UII18n.t("时区")}</div><div class="card panel" id="tz"></div>` : ""}
+    <div id="tz-section" hidden><div class="section-title">${UII18n.t("时区")}</div><div class="card panel" id="tz"></div></div>
     <div class="section-title">${UII18n.t("环境自检")} ${bad ? `<span class="pill warn">${bad} ${UII18n.t("项需要注意")}</span>` : UII18n.t("<span class=\"pill ok\">全部正常</span>")}</div>
     <div class="card rows">${s.checks.map((c) => `<div><b>${esc(UII18n.text(c.name))}</b>${levelPill[c.level] || ""}<span class="muted">${esc(UII18n.text(c.detail_msg || c.detail))}</span></div>`).join("")}</div>`;
   root.querySelectorAll("[data-go]").forEach((b) => (b.onclick = () => openPage(b.dataset.go)));
   root.querySelectorAll("[data-copy]").forEach((b) => (b.onclick = () => copyText(b.dataset.copy)));
   $("refresh").onclick = (e) => busy(e.target, () => openPage("status", true));
   renderDevices(dev);
-  if (tz.available) renderTimezone(tz.timezone);
+  // 时区卡片另外加载：读不到时区时，状态页其余部分照常显示
+  const tzBox = $("tz");
+  api("timezone", undefined, true).then((tz) => {
+    if (!tz.available || !tzBox.isConnected || tzBox.dataset.drawn) return;   // (a change already drew it)
+    $("tz-section").hidden = false;
+    renderTimezone(tzBox, tz.timezone);
+  }).catch((err) => { if (tzBox.isConnected && !tzBox.dataset.drawn) { $("tz-section").hidden = false; tzBox.textContent = err.message; } });
   // 平时每 5 秒查一次；有设备在做表情测试时每 1.5 秒查一次，让进度跟上设备屏幕
   let last = Date.now();
   page.timer = setInterval(async () => {
@@ -562,18 +568,20 @@ async function renderStatus(root) {
 }
 
 // 设备的时区和这台电脑（浏览器）的时区；一键把设备改成浏览器的
-function renderTimezone(zone) {
+function renderTimezone(box, zone) {
   const mine = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
-  $("tz").innerHTML = `<div class="kv"><div class="k">${UII18n.t("设备时区")}</div><code>${esc(zone || "?")}</code><span></span>
+  box.dataset.drawn = "1";
+  box.innerHTML = `<div class="kv"><div class="k">${UII18n.t("设备时区")}</div><code>${esc(zone || "?")}</code><span></span>
       <div class="k">${UII18n.t("这台电脑的时区")}</div><code>${esc(mine || "?")}</code>
       <button class="btn sm" id="tz-use" ${!mine || mine === zone ? "disabled" : ""}>${UII18n.t("设为设备时区")}</button></div>
     <p class="muted small" style="margin:12px 0 0">${UII18n.t("改了之后，设备的语音客户端和屏幕会重新启动一下，闹钟和时钟才会用新时区。")}</p>`;
-  $("tz-use").onclick = (e) => busy(e.target, async () => {
+  box.querySelector("#tz-use").onclick = (e) => busy(e.target, async () => {
     try {
       const r = await api("timezone", { timezone: mine });
-      if (r.restarted) toast(UII18n.msg({ msg_key: "设备时区已改为 {zone}", msg_params: { zone: r.timezone } }));
+      if (!r.restart_error) toast(UII18n.msg({ msg_key: "设备时区已改为 {zone}", msg_params: { zone: r.timezone } }));
       else toast(UII18n.msg({ msg_key: "设备时区已改为 {zone}，但重启语音客户端和屏幕失败（{error}），重启设备后才完全生效", msg_params: { zone: r.timezone, error: r.restart_error } }), true);
-      renderTimezone(r.timezone);
+      const card = box.isConnected ? box : $("tz");   // 改的时候刷新了状态页：画到新的卡片上
+      if (card) { $("tz-section").hidden = false; renderTimezone(card, r.timezone); }
     } catch (err) { toast(err.message, true); }
   });
 }

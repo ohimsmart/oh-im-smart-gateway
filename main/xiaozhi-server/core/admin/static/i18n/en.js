@@ -972,5 +972,6 @@ window.UI_EN = {
   "请提供时区": "Give a time zone",
   "读取时区列表失败：{error}": "Couldn't read the list of time zones: {error}",
   "设备不认识这个时区：{zone}": "The device doesn't know this time zone: {zone}",
-  "改时区失败：{error}。也可以在设备上运行 sudo timedatectl set-timezone {zone}": "Couldn't set the time zone: {error}. You can also run sudo timedatectl set-timezone {zone} on the device"
+  "改时区失败：{error}。也可以在设备上运行 sudo timedatectl set-timezone {zone}": "Couldn't set the time zone: {error}. You can also run sudo timedatectl set-timezone {zone} on the device",
+  "正在改时区，请稍等": "The time zone is being changed, please wait"
 };
