@@ -93,7 +93,8 @@ async def test_grokbot_list_error_shows_in_english(tmp_path):
 
 # msg()／KeyedError 的參數名不能是 key；SearchError、GrokBotError 自己還用了 kind（和 spoken）
 RESERVED = {"msg": {"key"}, "UIError": {"key"}, "KeyedError": {"key"}, "UpdateError": {"key"},
-            "WeatherError": {"key"}, "SearchError": {"key", "kind", "spoken"}, "GrokBotError": {"key", "kind"}}
+            "WeatherError": {"key"}, "SearchError": {"key", "kind", "spoken"}, "GrokBotError": {"key", "kind"},
+            "TimezoneError": {"key", "status"}}
 
 
 def test_message_templates_avoid_reserved_parameter_names():

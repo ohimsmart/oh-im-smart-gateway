@@ -67,7 +67,8 @@ EXTRA = {SERVER / "core" / "providers" / "asr" / "doubao_stream.py": {"check_con
          SERVER / "core" / "agent" / "grokbot_client.py": None}   # GrokBotError 經 bots_error_msg、登入結果顯示
 # 第一個參數是訊息鍵的呼叫：msg() 和 KeyedError 的每一個子類（新增子類時要加在這裏，
 # test_key_constructors_cover_every_keyed_error 會檢查）
-KEY_CONSTRUCTORS = {"msg", "UIError", "KeyedError", "UpdateError", "SearchError", "WeatherError", "GrokBotError"}
+KEY_CONSTRUCTORS = {"msg", "UIError", "KeyedError", "UpdateError", "SearchError", "WeatherError", "GrokBotError",
+                    "TimezoneError"}
 
 
 def python_sources():

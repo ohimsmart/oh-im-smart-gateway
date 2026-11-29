@@ -77,12 +77,21 @@ def test_rejects_unknown_zone_without_setting(device, zone):
 
 
 @pytest.mark.parametrize("version", ["1.0.0", "0.9.9", "1.0", "?", ""])
-def test_an_older_or_silent_client_is_refused(device, version):
+def test_an_older_client_is_refused(device, version):
     calls, state = device
     state["client"] = version
     with pytest.raises(UIError) as e:
         timezone.apply("Asia/Tokyo")
-    assert e.value.key.startswith("请先在设备屏幕上装好在线更新") and state["zone"] == "Etc/UTC"
+    assert e.value.key.startswith("请先在设备屏幕上装好在线更新") and e.value.status == 409
+    assert state["zone"] == "Etc/UTC"
+
+
+def test_a_silent_client_is_not_called_old(device):
+    calls, state = device
+    state["client"] = None
+    with pytest.raises(UIError) as e:
+        timezone.apply("Asia/Tokyo")
+    assert e.value.key == "语音客户端没有回应，等它运行起来再试" and e.value.status == 503
 
 
 @pytest.mark.parametrize("version", ["1.0.1", "1.0.10", "1.1.0", "2.0.0", "1.10.0"])
@@ -95,6 +104,7 @@ def test_clients_that_follow_pass(device, version):
 def test_client_version_comes_from_its_health(monkeypatch):
     class Conn:
         body = b'{"version": "1.0.1", "mic": true}'
+        status = 200
 
         def __init__(self, host, port, timeout):
             assert (host, port) == ("127.0.0.1", 8090)
@@ -107,15 +117,19 @@ def test_client_version_comes_from_its_health(monkeypatch):
         def getresponse(self):
             if Conn.body == b"cut":
                 raise timezone.http.client.IncompleteRead(b"")
-            return type("R", (), {"read": lambda s: Conn.body})()
+            return type("R", (), {"read": lambda s, n: Conn.body[:n], "status": Conn.status})()
 
         def close(self):
             pass
     monkeypatch.setattr(timezone.http.client, "HTTPConnection", Conn)
     assert timezone._client_version() == "1.0.1"
-    for body in (b"[1]", b"not json", b"cut", None):
+    Conn.status = 500
+    assert timezone._client_version() is None           # an error page says nothing
+    Conn.status = 200
+    for body in (b"[1]", b"not json", b"cut", None, b'{"version": "1.0.1"' + b" " * 5000 + b"}",
+                 b'{"version": "1.0.1"}' + b" " * 5000 + b"garbage"):   # (None: the connection is refused)
         Conn.body = body
-        assert timezone._client_version() == "?"
+        assert timezone._client_version() is None
 
 
 def test_denied_names_the_manual_command(device):
@@ -185,6 +199,10 @@ async def test_api_requires_login_and_validates(client, device):
     assert r.status == 400 and (await r.json())["msg_key"] == "设备不认识这个时区：{zone}"
     r = await client.post("/admin/api/timezone", json={"timezone": "Asia/Tokyo"})
     assert (await r.json()) == {"ok": True, "timezone": "Asia/Tokyo"}
+    state["set_rc"] = 1
+    r = await client.post("/admin/api/timezone", json={"timezone": "Asia/Tokyo"})
+    assert r.status == 500                              # the device refused: not the request's fault
+    state["set_rc"] = 0
     state["show_rc"] = 1
     r = await client.get("/admin/api/timezone")
     assert r.status == 500 and (await r.json())["msg_key"] == "读取设备时区失败：{error}"

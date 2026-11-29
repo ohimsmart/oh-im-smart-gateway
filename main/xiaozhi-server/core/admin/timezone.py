@@ -27,6 +27,14 @@ _ZONE_NAME = re.compile(r"[A-Za-z0-9_+-]{1,64}(/[A-Za-z0-9_+-]{1,64}){0,3}")
 _LOCK = threading.Lock()   # one change at a time: the reply names the zone this request set
 
 
+class TimezoneError(UIError):
+    """Not the request's fault (the device refused, a command failed): HTTP status `status`."""
+
+    def __init__(self, key, status=500, **params):
+        super().__init__(key, **params)
+        self.status = status
+
+
 def _run(*args, timeout=15) -> subprocess.CompletedProcess:
     """失败（含超时、命令不存在）都以非零返回码表示，调用方照常按返回码处理。"""
     try:
@@ -46,7 +54,7 @@ def describe() -> dict:
         return {"available": False}
     r = _run("timedatectl", "show", "-p", "Timezone", "--value")
     if r.returncode != 0 or not r.stdout.strip():
-        raise UIError("读取设备时区失败：{error}", error=r.stderr.strip() or f"timedatectl exit {r.returncode}, no zone")
+        raise TimezoneError("读取设备时区失败：{error}", error=r.stderr.strip() or f"timedatectl exit {r.returncode}, no zone")
     return {"available": True, "timezone": r.stdout.strip()}
 
 
@@ -59,24 +67,26 @@ def _known(zone: str, listed: str) -> bool:
         return False
 
 
-def _client_version() -> str:
-    """The running client's version ("?" when it doesn't answer: then nothing says it follows)."""
+def _client_version() -> str | None:
+    """The running client's version; None when it doesn't answer (then nothing says it follows)."""
     host, port, path = CLIENT_HEALTH
     conn = http.client.HTTPConnection(host, port, timeout=3)
     try:
         conn.request("GET", path)
-        version = json.loads(conn.getresponse().read()).get("version")
+        r = conn.getresponse()
+        body = r.read(4097)   # the health answer is tiny: a longer one isn't it
+        version = json.loads(body).get("version") if r.status == 200 and len(body) <= 4096 else None
     except (OSError, ValueError, AttributeError, http.client.HTTPException):
-        return "?"
+        return None
     finally:
         conn.close()
-    return version if isinstance(version, str) else "?"
+    return version if isinstance(version, str) else None
 
 
 def apply(zone) -> dict:
     """设好时区；时区不在 timedatectl 的列表里、也没有对应的时区文件就不动。"""
     if not _LOCK.acquire(blocking=False):
-        raise UIError("正在改时区，请稍等")
+        raise TimezoneError("正在改时区，请稍等", status=409)
     try:
         return _apply(zone)
     finally:
@@ -85,20 +95,23 @@ def apply(zone) -> dict:
 
 def _apply(zone) -> dict:
     if not available():
-        raise UIError("这台电脑不是 ThinkSmart View，不能在这里改时区")
+        raise TimezoneError("这台电脑不是 ThinkSmart View，不能在这里改时区", status=409)
     if not isinstance(zone, str) or not zone:
         raise UIError("请提供时区")
     version = _client_version()
+    if version is None:
+        raise TimezoneError("语音客户端没有回应，等它运行起来再试", status=503)
     if not re.fullmatch(r"\d+\.\d+\.\d+", version) or tuple(map(int, version.split("."))) < CLIENT_FOLLOWS:
-        raise UIError("请先在设备屏幕上装好在线更新：语音客户端 {version} 改了时区后闹钟还用旧时区", version=version)
+        raise TimezoneError("请先在设备屏幕上装好在线更新：语音客户端 {version} 改了时区后闹钟还用旧时区",
+                            status=409, version=version)
     zones = _run("timedatectl", "list-timezones")
     if zones.returncode != 0:
-        raise UIError("读取时区列表失败：{error}", error=zones.stderr.strip())
+        raise TimezoneError("读取时区列表失败：{error}", error=zones.stderr.strip())
     if not _known(zone, zones.stdout):
         raise UIError("设备不认识这个时区：{zone}", zone=zone)
     r = _run("timedatectl", "--no-ask-password", "set-timezone", zone)
     if r.returncode != 0:
-        raise UIError("改时区失败：{error}。也可以在设备上运行 sudo timedatectl set-timezone {zone}",
-                      error=r.stderr.strip().rstrip("."), zone=zone)
+        raise TimezoneError("改时区失败：{error}。也可以在设备上运行 sudo timedatectl set-timezone {zone}",
+                            error=r.stderr.strip().rstrip("."), zone=zone)
     time.tzset()
     return {"timezone": zone}

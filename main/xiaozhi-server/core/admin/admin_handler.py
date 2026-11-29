@@ -556,7 +556,7 @@ class AdminHandler:
         try:
             return self._json({"ok": True, **await self._blocking(timezone.describe)})
         except UIError as e:
-            return self._error(e, 500)
+            return self._error(e, getattr(e, "status", 500))
 
     async def handle_timezone_set(self, request: web.Request):
         """把设备时区改成页面传来的（浏览器的）时区。"""
@@ -564,8 +564,8 @@ class AdminHandler:
         body = await self._read_json(request)
         try:
             result = await self._blocking(timezone.apply, body.get("timezone"))
-        except UIError as e:
-            return self._error(e, 400)
+        except UIError as e:   # TimezoneError: the device's side (busy, refused, a command failed)
+            return self._error(e, getattr(e, "status", 400))
         self.logger.bind(tag=TAG).info(f"管理后台把时区改为 {result['timezone']}（来源 {request.remote}）")
         return self._json({"ok": True, **result})
 

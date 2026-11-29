@@ -975,5 +975,6 @@ window.UI_EN = {
   "正在改时区，请稍等": "The time zone is being changed, please wait",
   "读取设备时区失败：{error}": "Couldn't read the device's time zone: {error}",
   "正在改时区，请稍等": "The time zone is being changed, please wait",
-  "请先在设备屏幕上装好在线更新：语音客户端 {version} 改了时区后闹钟还用旧时区": "Install the online update on the device screen first: with voice client {version}, alarms keep the old time zone after a change"
+  "请先在设备屏幕上装好在线更新：语音客户端 {version} 改了时区后闹钟还用旧时区": "Install the online update on the device screen first: with voice client {version}, alarms keep the old time zone after a change",
+  "语音客户端没有回应，等它运行起来再试": "The voice client isn't answering. Try again once it is running"
 };
