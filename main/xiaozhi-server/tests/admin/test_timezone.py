@@ -34,6 +34,7 @@ def device(monkeypatch, tmp_path):
     (zoneinfo / "Out").symlink_to(tmp_path / "current")
     (tmp_path / "passwd").write_text("")
     monkeypatch.setattr(timezone, "DEVICE_UNIT", unit)
+    monkeypatch.delenv("TZ", raising=False)
     monkeypatch.setattr(timezone, "ZONEINFO", zoneinfo)
     monkeypatch.setattr(timezone, "_client_version", lambda: state["client"])
     monkeypatch.setattr(timezone.shutil, "which", lambda name: "/usr/bin/" + name)
@@ -73,10 +74,13 @@ def test_sets_zone_and_rereads_it(device):
     assert calls[-1] == ["tzset"]
 
 
-def test_the_gateway_follows_the_device_zone_even_with_tz_set(device, monkeypatch):
+def test_not_offered_to_a_gateway_pinned_by_tz(device, monkeypatch):
+    calls, state = device
     monkeypatch.setenv("TZ", "Asia/Hong_Kong")
-    timezone.apply("Asia/Tokyo")
-    assert "TZ" not in timezone.os.environ
+    assert timezone.describe() == {"available": False}
+    with pytest.raises(UIError):
+        timezone.apply("Asia/Tokyo")
+    assert not any("set-timezone" in c for c in calls)
 
 
 def test_accepts_old_name_that_has_a_zone_file(device):

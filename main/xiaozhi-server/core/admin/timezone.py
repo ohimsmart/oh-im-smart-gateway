@@ -50,7 +50,8 @@ def _run(*args, timeout=15) -> subprocess.CompletedProcess:
 
 
 def available() -> bool:
-    return DEVICE_UNIT.exists() and bool(shutil.which("timedatectl"))
+    # (a TZ pins this process to its own zone, whatever the device's is: not offered then)
+    return DEVICE_UNIT.exists() and bool(shutil.which("timedatectl")) and "TZ" not in os.environ
 
 
 def describe() -> dict:
@@ -135,6 +136,5 @@ def _apply(zone) -> dict:
     if r.returncode != 0:
         raise TimezoneError("改时区失败：{error}。也可以在设备上运行 sudo timedatectl set-timezone {zone}，再重启设备",
                             error=r.stderr.strip().rstrip("."), zone=zone)
-    os.environ.pop("TZ", None)   # (a TZ would pin this process to its zone: follow the device's, as the client does)
     time.tzset()
     return {"timezone": zone}
