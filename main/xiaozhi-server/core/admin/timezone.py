@@ -93,7 +93,7 @@ async def _fetch_version():
                                      max_line_size=1024, max_field_size=1024) as session:
         async with session.get(f"http://{host}:{port}{path}", allow_redirects=False,
                                headers={"Accept-Encoding": "identity"}) as r:
-            if r.status != 200 or r.headers.get("Content-Encoding", "identity") != "identity":
+            if r.status != 200 or r.headers.get("Content-Encoding", "identity").lower() != "identity":
                 return None
             body = b""
             while chunk := await r.content.read(8193 - len(body)):

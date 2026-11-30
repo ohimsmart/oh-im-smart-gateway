@@ -175,11 +175,19 @@ async def test_only_a_whole_answer_counts(monkeypatch, raw):
 
 
 async def test_a_slow_or_absent_client_is_no_answer(monkeypatch):
+    handlers = []
+
     async def trickle(reader, writer):
-        for _ in range(100):
-            writer.write(b"H")
-            await writer.drain()
-            await asyncio.sleep(0.1)
+        handlers.append(asyncio.current_task())
+        try:
+            for _ in range(100):
+                writer.write(b"H")
+                await writer.drain()
+                await asyncio.sleep(0.1)
+        except ConnectionError:
+            pass   # the gateway gave up and hung up
+        finally:
+            writer.close()
     server = await asyncio.start_server(trickle, "127.0.0.1", 0)
     port = server.sockets[0].getsockname()[1]
     monkeypatch.setattr(timezone, "HEALTH_SECONDS", 0.5)
@@ -187,6 +195,9 @@ async def test_a_slow_or_absent_client_is_no_answer(monkeypatch):
     start = time.monotonic()
     assert await asyncio.to_thread(timezone._client_version) is None
     assert time.monotonic() - start < 2                  # the deadline, not the per-read timeout
+    for task in handlers:
+        task.cancel()
+    await asyncio.gather(*handlers, return_exceptions=True)
     server.close()
     await server.wait_closed()
     assert await asyncio.to_thread(timezone._client_version) is None   # nothing listening
