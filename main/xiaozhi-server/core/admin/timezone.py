@@ -98,20 +98,18 @@ def _client_version() -> str | None:
         if lines[0].split(b" ")[1:2] != [b"200"]:
             return None
         version = json.loads(body[:_length(lines)]).get("version")
-    except (OSError, ValueError, AttributeError):
+    except (OSError, ValueError, AttributeError, RecursionError):   # (json nested too deep)
         return None
     return version if isinstance(version, str) and re.fullmatch(r"\d{1,6}\.\d{1,6}\.\d{1,6}", version) else None
 
 
 def _length(header_lines):
-    """The Content-Length the answer gives (the client's always does); ValueError without one."""
-    for line in header_lines[1:]:
-        name, _, value = line.partition(b":")
-        if name.strip().lower() == b"content-length":
-            if not value.strip().isdigit():
-                raise ValueError("bad Content-Length")
-            return int(value)
-    raise ValueError("no Content-Length")
+    """The Content-Length the answer gives (the client's always does, once); ValueError without one."""
+    found = {value.strip() for name, _, value in (line.partition(b":") for line in header_lines[1:])
+             if name.strip().lower() == b"content-length"}
+    if len(found) != 1 or not next(iter(found)).isdigit():
+        raise ValueError("no Content-Length, or more than one")
+    return int(found.pop())
 
 
 def _whole(data):

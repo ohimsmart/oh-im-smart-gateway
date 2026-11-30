@@ -141,6 +141,8 @@ async def test_client_version_comes_from_its_health(health):
     b'HTTP/1.0 200 OK\r\nContent-Length: 30\r\n\r\n{"version": "1.0.1"}',  # cut short
     b'HTTP/1.0 200 OK\r\nContent-Length: 26\r\n\r\n{"version": "1.0.1234567"}',
     b'HTTP/1.0 200 OK\r\nContent-Length: -1\r\n\r\n{"version": "1.0.1"}}',
+    b'HTTP/1.0 200 OK\r\nContent-Length: 20\r\nContent-Length: 2\r\n\r\n{"version": "1.0.1"}',   # two lengths
+    b'HTTP/1.0 200 OK\r\nContent-Length: 6000\r\n\r\n' + b"[" * 3000 + b"]" * 3000,   # nested too deep
     b'HTTP/1.0 200 OK\r\nContent-Length: 8170\r\n\r\n{"version": "1.0.1"}' + b" " * 8150,   # over 8 KiB in all
 ])
 async def test_only_a_whole_answer_counts(monkeypatch, raw):
