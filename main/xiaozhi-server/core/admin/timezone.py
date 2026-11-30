@@ -5,14 +5,16 @@
 才读到新时区：网关在这里调用，语音客户端 1.0.1 起自己调用（更旧的客户端不让改）；展示屏的时钟（WebKit）
 自己会跟着变。
 """
+import asyncio
 import json
 import re
 import shutil
-import socket
 import subprocess
 import threading
 import time
 from pathlib import Path
+
+import aiohttp
 
 from core.admin.i18n_msg import UIError
 
@@ -76,49 +78,28 @@ def _known(zone: str, listed: str) -> bool:
 
 def _client_version() -> str | None:
     """The running client's version (x.y.z); None when it doesn't say one (then nothing says it follows).
-    A plain HTTP/1.0 GET, so the whole exchange has one deadline and a size limit."""
-    host, port, path = CLIENT_HEALTH
-    deadline, data = time.monotonic() + HEALTH_SECONDS, b""
+    One deadline for the whole exchange, and a size limit."""
     try:
-        with socket.create_connection((host, port), timeout=HEALTH_SECONDS) as s:
-            s.sendall(f"GET {path} HTTP/1.0\r\nHost: {host}\r\nConnection: close\r\n\r\n".encode())
-            while True:
-                left = deadline - time.monotonic()
-                if len(data) > 8192 or left <= 0:
-                    return None   # too long, or too slow
-                if _whole(data):
-                    break
-                s.settimeout(left)
-                chunk = s.recv(8193 - len(data))
-                if not chunk:
-                    return None   # closed before the body it announced
-                data += chunk
-        head, _, body = data.partition(b"\r\n\r\n")
-        lines = head.split(b"\r\n")
-        if lines[0].split(b" ")[1:2] != [b"200"]:
-            return None
-        version = json.loads(body[:_length(lines)]).get("version")
-    except (OSError, ValueError, AttributeError, RecursionError):   # (json nested too deep)
-        return None
+        version = asyncio.run(_fetch_version())
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, AttributeError, RecursionError):
+        return None   # (RecursionError: json nested too deep)
     return version if isinstance(version, str) and re.fullmatch(r"\d{1,6}\.\d{1,6}\.\d{1,6}", version) else None
 
 
-def _length(header_lines):
-    """The Content-Length the answer gives (the client's always does, once); ValueError without one."""
-    found = {value.strip() for name, _, value in (line.partition(b":") for line in header_lines[1:])
-             if name.strip().lower() == b"content-length"}
-    if len(found) != 1 or not next(iter(found)).isdigit():
-        raise ValueError("no Content-Length, or more than one")
-    return int(found.pop())
-
-
-def _whole(data):
-    """Whether `data` holds the headers and the whole body they announce."""
-    head, sep, body = data.partition(b"\r\n\r\n")
-    try:
-        return bool(sep) and len(body) >= _length(head.split(b"\r\n"))
-    except ValueError:
-        return False   # (no length yet: wait; never one: the deadline)
+async def _fetch_version():
+    host, port, path = CLIENT_HEALTH
+    timeout = aiohttp.ClientTimeout(total=HEALTH_SECONDS)
+    async with aiohttp.ClientSession(timeout=timeout, auto_decompress=False) as session:   # (compressed: not JSON)
+        async with session.get(f"http://{host}:{port}{path}", allow_redirects=False) as r:
+            if r.status != 200 or r.headers.get("Content-Encoding", "identity") != "identity":
+                return None
+            left = 8192 - 32 - sum(len(k) + len(v) + 4 for k, v in r.raw_headers)   # 8 KiB for all of it (32: the status line)
+            body = b""
+            while chunk := await r.content.read(left + 1 - len(body)):
+                body += chunk
+                if len(body) > left:
+                    return None
+    return json.loads(body).get("version")
 
 
 def apply(zone) -> dict:

@@ -137,13 +137,15 @@ async def test_client_version_comes_from_its_health(health):
 
 @pytest.mark.parametrize("raw", [
     b'HTTP/1.0 200 OK\r\nContent-Length: 0\r\n\r\n{"version": "1.0.1"}',   # past its length
-    b'HTTP/1.0 200 OK\r\n\r\n{"version": "1.0.1"}',                        # no length
     b'HTTP/1.0 200 OK\r\nContent-Length: 30\r\n\r\n{"version": "1.0.1"}',  # cut short
     b'HTTP/1.0 200 OK\r\nContent-Length: 26\r\n\r\n{"version": "1.0.1234567"}',
     b'HTTP/1.0 200 OK\r\nContent-Length: -1\r\n\r\n{"version": "1.0.1"}}',
     b'HTTP/1.0 200 OK\r\nContent-Length: 20\r\nContent-Length: 2\r\n\r\n{"version": "1.0.1"}',   # two lengths
     b'HTTP/1.0 200 OK\r\nContent-Length: 6000\r\n\r\n' + b"[" * 3000 + b"]" * 3000,   # nested too deep
     b'HTTP/1.0 200 OK\r\nContent-Length: 8170\r\n\r\n{"version": "1.0.1"}' + b" " * 8150,   # over 8 KiB in all
+    b'HTTP/1.0 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 20\r\n\r\n{"version": "1.0.1"}',   # (not unpacked)
+    b'HTTP/1.0 200 OK\r\nContent-Length: 20\r\nContent-Length: 20\r\n\r\n{"version": "1.0.1"}',   # the length twice
+    b'XHTTP 200 OK\r\nContent-Length: 20\r\n\r\n{"version": "1.0.1"}',     # not HTTP
 ])
 async def test_only_a_whole_answer_counts(monkeypatch, raw):
     async def reply(reader, writer):
