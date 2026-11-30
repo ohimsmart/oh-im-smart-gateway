@@ -1,5 +1,6 @@
 """后台一键设定时区：只认 timedatectl 列表里的时区或有时区文件的旧名称，命令以参数列表传入，失败给出手动命令。"""
 import asyncio
+import gzip
 import subprocess
 import threading
 import time
@@ -72,6 +73,12 @@ def test_sets_zone_and_rereads_it(device):
     assert calls[-1] == ["tzset"]
 
 
+def test_the_gateway_follows_the_device_zone_even_with_tz_set(device, monkeypatch):
+    monkeypatch.setenv("TZ", "Asia/Hong_Kong")
+    timezone.apply("Asia/Tokyo")
+    assert "TZ" not in timezone.os.environ
+
+
 def test_accepts_old_name_that_has_a_zone_file(device):
     assert timezone.apply("Asia/Calcutta") == {"timezone": "Asia/Calcutta"}
 
@@ -124,10 +131,11 @@ def test_clients_that_follow_pass(device, version):
 @pytest.fixture
 async def health(monkeypatch):
     """A real HTTP server where the client's health would be."""
-    reply = {"status": 200, "body": b'{"version": "1.0.1", "mic": true}'}
+    reply = {"status": 200, "body": b'{"version": "1.0.1", "mic": true}', "headers": {}}
 
     async def answer(request):
-        return web.Response(status=reply["status"], body=reply["body"], content_type="application/json")
+        return web.Response(status=reply["status"], body=reply["body"], content_type="application/json",
+                            headers=reply["headers"])
     app = web.Application()
     app.router.add_get("/api/health", answer)
     async with TestServer(app, host="127.0.0.1") as server:
@@ -138,6 +146,9 @@ async def health(monkeypatch):
 async def test_client_version_comes_from_its_health(health):
     version = lambda: asyncio.to_thread(timezone._client_version)
     assert await version() == "1.0.1"
+    health["headers"] = {"Content-Encoding": "Identity"}
+    assert await version() == "1.0.1"
+    health["headers"] = {}
     health["status"] = 500
     assert await version() is None                     # an error page says nothing
     health["status"] = 200
@@ -156,7 +167,10 @@ async def test_client_version_comes_from_its_health(health):
     b'HTTP/1.0 200 OK\r\nContent-Length: 6000\r\n\r\n' + b"[" * 3000 + b"]" * 3000,   # nested too deep
     b'HTTP/1.0 200 OK\r\nContent-Length: 8193\r\n\r\n{"version": "1.0.1"}' + b" " * 8173,   # over 8 KiB
     b'HTTP/1.0 200 OK\r\nX-Pad: ' + b"x" * 2000 + b'\r\nContent-Length: 20\r\n\r\n{"version": "1.0.1"}',   # a long header
-    b'HTTP/1.0 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 20\r\n\r\n{"version": "1.0.1"}',   # (not unpacked)
+    b'HTTP/1.0 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 20\r\n\r\n{"version": "1.0.1"}',   # says it is packed
+    b'HTTP/1.0 200 OK\r\nContent-Encoding: identity\r\nContent-Encoding: GZIP\r\nContent-Length: 20\r\n\r\n{"version": "1.0.1"}',
+    b'HTTP/1.0 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: %d\r\n\r\n' % len(gzip.compress(b'{"version": "1.0.1"}'))
+    + gzip.compress(b'{"version": "1.0.1"}'),                                  # really packed
     b'HTTP/1.0 200 OK\r\nContent-Length: 20\r\nContent-Length: 20\r\n\r\n{"version": "1.0.1"}',   # the length twice
     b'XHTTP 200 OK\r\nContent-Length: 20\r\n\r\n{"version": "1.0.1"}',     # not HTTP
 ])

@@ -7,6 +7,7 @@
 """
 import asyncio
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -93,8 +94,9 @@ async def _fetch_version():
                                      max_line_size=1024, max_field_size=1024) as session:
         async with session.get(f"http://{host}:{port}{path}", allow_redirects=False,
                                headers={"Accept-Encoding": "identity"}) as r:
-            if r.status != 200 or r.headers.get("Content-Encoding", "identity").lower() != "identity":
-                return None
+            codings = [c.strip().lower() for f in r.headers.getall("Content-Encoding", []) for c in f.split(",")]
+            if r.status != 200 or any(c not in ("", "identity") for c in codings):
+                return None   # (an encoded body is left encoded: no answer)
             body = b""
             while chunk := await r.content.read(8193 - len(body)):
                 body += chunk
@@ -133,5 +135,6 @@ def _apply(zone) -> dict:
     if r.returncode != 0:
         raise TimezoneError("改时区失败：{error}。也可以在设备上运行 sudo timedatectl set-timezone {zone}，再重启设备",
                             error=r.stderr.strip().rstrip("."), zone=zone)
+    os.environ.pop("TZ", None)   # (a TZ would pin this process to its zone: follow the device's, as the client does)
     time.tzset()
     return {"timezone": zone}
