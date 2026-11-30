@@ -78,7 +78,7 @@ def _known(zone: str, listed: str) -> bool:
 
 def _client_version() -> str | None:
     """The running client's version (x.y.z); None when it doesn't say one (then nothing says it follows).
-    One deadline for the whole exchange, and a size limit."""
+    One deadline for the whole exchange; short header lines and at most 8 KiB of body."""
     try:
         version = asyncio.run(_fetch_version())
     except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, AttributeError, RecursionError):
@@ -89,15 +89,15 @@ def _client_version() -> str | None:
 async def _fetch_version():
     host, port, path = CLIENT_HEALTH
     timeout = aiohttp.ClientTimeout(total=HEALTH_SECONDS)
-    async with aiohttp.ClientSession(timeout=timeout, auto_decompress=False) as session:   # (compressed: not JSON)
+    async with aiohttp.ClientSession(timeout=timeout, auto_decompress=False,   # (compressed: not JSON)
+                                     max_line_size=1024, max_field_size=1024) as session:
         async with session.get(f"http://{host}:{port}{path}", allow_redirects=False) as r:
             if r.status != 200 or r.headers.get("Content-Encoding", "identity") != "identity":
                 return None
-            left = 8192 - 32 - sum(len(k) + len(v) + 4 for k, v in r.raw_headers)   # 8 KiB for all of it (32: the status line)
             body = b""
-            while chunk := await r.content.read(left + 1 - len(body)):
+            while chunk := await r.content.read(8193 - len(body)):
                 body += chunk
-                if len(body) > left:
+                if len(body) > 8192:
                     return None
     return json.loads(body).get("version")
 
