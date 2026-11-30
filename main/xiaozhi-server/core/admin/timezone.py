@@ -91,7 +91,8 @@ async def _fetch_version():
     timeout = aiohttp.ClientTimeout(total=HEALTH_SECONDS)
     async with aiohttp.ClientSession(timeout=timeout, auto_decompress=False,   # (compressed: not JSON)
                                      max_line_size=1024, max_field_size=1024) as session:
-        async with session.get(f"http://{host}:{port}{path}", allow_redirects=False) as r:
+        async with session.get(f"http://{host}:{port}{path}", allow_redirects=False,
+                               headers={"Accept-Encoding": "identity"}) as r:
             if r.status != 200 or r.headers.get("Content-Encoding", "identity") != "identity":
                 return None
             body = b""
@@ -130,7 +131,7 @@ def _apply(zone) -> dict:
                             status=409, version=version)
     r = _run("timedatectl", "--no-ask-password", "set-timezone", zone)
     if r.returncode != 0:
-        raise TimezoneError("改时区失败：{error}。也可以在设备上运行 sudo timedatectl set-timezone {zone}",
+        raise TimezoneError("改时区失败：{error}。也可以在设备上运行 sudo timedatectl set-timezone {zone}，再重启设备",
                             error=r.stderr.strip().rstrip("."), zone=zone)
     time.tzset()
     return {"timezone": zone}

@@ -784,7 +784,7 @@ window.UI_ZH_HANT = {
   "请提供时区": "請提供時區",
   "读取时区列表失败：{error}": "讀取時區列表失敗：{error}",
   "设备不认识这个时区：{zone}": "裝置不認識這個時區：{zone}",
-  "改时区失败：{error}。也可以在设备上运行 sudo timedatectl set-timezone {zone}": "改時區失敗：{error}。也可以在裝置上執行 sudo timedatectl set-timezone {zone}",
+  "改时区失败：{error}。也可以在设备上运行 sudo timedatectl set-timezone {zone}，再重启设备": "改時區失敗：{error}。也可以在裝置上執行 sudo timedatectl set-timezone {zone}，再重新啟動裝置",
   "正在改时区，请稍等": "正在改時區，請稍等",
   "读取设备时区失败：{error}": "讀取裝置時區失敗：{error}",
   "正在改时区，请稍等": "正在改時區，請稍等",
