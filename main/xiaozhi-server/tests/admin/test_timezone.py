@@ -24,6 +24,9 @@ def device(monkeypatch, tmp_path):
     (zoneinfo / "Asia" / "Calcutta").write_text("TZif2")
     (zoneinfo / "Asia" / "Ca lcutta").write_text("TZif2")     # there, so only the name check refuses it
     (zoneinfo / "leapseconds").write_text("# leap seconds")  # not a zone file
+    for tree in ("right", "posix"):                         # zone files, but other time scales or copies
+        (zoneinfo / tree).mkdir()
+        (zoneinfo / tree / "UTC").write_text("TZif2")
     (tmp_path / "current").write_text("TZif2")
     (zoneinfo / "localtime").symlink_to(zoneinfo / "Asia" / "Calcutta")   # the setting, even pointing back in
     (zoneinfo / "Asia" / "Loop").symlink_to(zoneinfo / "Asia" / "Loop")
@@ -75,7 +78,8 @@ def test_accepts_old_name_that_has_a_zone_file(device):
 
 @pytest.mark.parametrize("zone", ["", None, 5, "Asia/Atlantis", "../passwd", "Asia/../../passwd", "Asia",
                                   "Asia/Tokyo; reboot", "-h", "A" * 256, "Asia/" + "x" * 300,
-                                  "Asia/Calcutta\n", "Asia/Ca lcutta", "leapseconds", "localtime", "posixrules", "Asia/Loop", "Out"])
+                                  "Asia/Calcutta\n", "Asia/Ca lcutta", "leapseconds", "localtime", "posixrules", "Asia/Loop", "Out",
+                                  "right/UTC", "posix/UTC"])
 def test_rejects_unknown_zone_without_setting(device, zone):
     calls, state = device
     with pytest.raises(UIError):
@@ -92,6 +96,14 @@ def test_an_older_client_is_refused(device, version):
         timezone.apply("Asia/Tokyo")
     assert e.value.key.startswith("请先在设备屏幕上装好在线更新") and e.value.status == 409
     assert state["zone"] == "Etc/UTC"
+
+
+def test_an_unknown_zone_is_refused_before_the_client_is_asked(device):
+    calls, state = device
+    state["client"] = None
+    with pytest.raises(UIError) as e:
+        timezone.apply("Asia/Atlantis")
+    assert e.value.key == "设备不认识这个时区：{zone}" and getattr(e.value, "status", 400) == 400
 
 
 def test_a_silent_client_is_not_called_old(device):

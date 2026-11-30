@@ -65,8 +65,8 @@ def _known(zone: str, listed: str) -> bool:
     if zone in listed.split():
         return True
     try:
-        if not _ZONE_NAME.fullmatch(zone) or zone in ("localtime", "posixrules"):
-            return False   # (those two are the setting itself, or follow it)
+        if not _ZONE_NAME.fullmatch(zone) or zone in ("localtime", "posixrules") or zone.split("/")[0] in ("right", "posix"):
+            return False   # (the setting itself, or follows it; leap-second and duplicate trees)
         path = (ZONEINFO / zone).resolve()
         if not path.is_relative_to(ZONEINFO.resolve()):
             return False
@@ -117,17 +117,17 @@ def apply(zone) -> dict:
 
 
 def _apply(zone) -> dict:
+    zones = _run("timedatectl", "list-timezones")
+    if zones.returncode != 0:
+        raise TimezoneError("读取时区列表失败：{error}", error=zones.stderr.strip())
+    if not _known(zone, zones.stdout):
+        raise UIError("设备不认识这个时区：{zone}", zone=zone)
     version = _client_version()   # (at most HEALTH_SECONDS under the lock)
     if version is None:
         raise TimezoneError("语音客户端没有正常回应，等它运行起来再试", status=503)
     if tuple(map(int, version.split("."))) < CLIENT_FOLLOWS:
         raise TimezoneError("请先在设备屏幕上装好在线更新：语音客户端 {version} 改了时区后闹钟还用旧时区",
                             status=409, version=version)
-    zones = _run("timedatectl", "list-timezones")
-    if zones.returncode != 0:
-        raise TimezoneError("读取时区列表失败：{error}", error=zones.stderr.strip())
-    if not _known(zone, zones.stdout):
-        raise UIError("设备不认识这个时区：{zone}", zone=zone)
     r = _run("timedatectl", "--no-ask-password", "set-timezone", zone)
     if r.returncode != 0:
         raise TimezoneError("改时区失败：{error}。也可以在设备上运行 sudo timedatectl set-timezone {zone}",
